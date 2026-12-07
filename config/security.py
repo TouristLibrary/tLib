@@ -70,10 +70,6 @@ URL_DECODE_MAX_ROUNDS: int = 2
 # Пиковое потребление RAM на один upload-запрос ≈ UPLOAD_READ_CHUNK_SIZE.
 UPLOAD_READ_CHUNK_SIZE: int = 1024 * 1024  # 1 МБ
 
-# Кратный запас свободного места, требуемый для приёма загрузки.
-# Загрузки блокируются при free_bytes < MAX_ARCHIVE_SIZE * UPLOAD_DISK_RESERVE_MULTIPLIER.
-UPLOAD_DISK_RESERVE_MULTIPLIER: int = 2
-
 # Белый список IP для исключения из детекции атак (healthcheck, мониторинг)
 # Эти IP адреса не считаются подозрительными при запросах с CLI инструментами
 SECURITY_WHITELIST_IPS: list[str] = ['127.0.0.1', '::1']

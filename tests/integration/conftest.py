@@ -15,6 +15,7 @@ import routers.upload_router as upload_router_module
 import services.auth.auth_db as auth_db_module
 import services.auth.session_helpers as session_helpers_module
 import services.auth.request_throttle as request_throttle_module
+import services.upload.upload_io as upload_io_module
 import services.upload.upload_service as upload_service_module
 from routers.auth_router import router as auth_router
 from routers.upload_router import router as upload_router
@@ -196,6 +197,10 @@ def tmp_dirs(tmp_path, monkeypatch) -> dict[str, Path]:
     for d in dirs.values():
         d.mkdir(parents=True, exist_ok=True)
 
+    # Обычный сценарий: достаточно места. Решение принимает настоящий disk_allows_upload.
+    monkeypatch.setattr(upload_io_module, "get_disk_usage", lambda path: {
+        "free_bytes": 64 * 1024**3, "free_gb": 64.0, "used_pct": 50,
+    })
     monkeypatch.setattr(upload_service_module, "UPLOAD_STAGING_DIRECTORY", str(dirs["staging"]))
     monkeypatch.setattr(upload_service_module, "UPLOAD_GO_DIRECTORY", str(dirs["go"]))
     monkeypatch.setattr(upload_service_module, "UPLOAD_PROCESSING_DIRECTORY", str(dirs["processing"]))

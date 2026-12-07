@@ -872,7 +872,7 @@ class TestDiskGuard:
         monkeypatch.setattr(
             upload_router_module,
             "disk_allows_upload",
-            lambda path: (False, {"reason": "disk_critical", "used_pct": 95, "free_gb": 0.5}),
+            lambda path: (False, {"reason": "disk_reserve", "used_pct": 95, "free_gb": 0.5}),
         )
         r = submit_report(client, shifr=700, dopshifr="DISK")
         assert r.status_code == 507
@@ -907,7 +907,7 @@ class TestDiskGuard:
         monkeypatch.setattr(
             upload_router_module,
             "disk_allows_upload",
-            lambda path: (False, {"reason": "disk_critical", "used_pct": 95, "free_gb": 0.0}),
+            lambda path: (False, {"reason": "disk_reserve", "used_pct": 95, "free_gb": 0.0}),
         )
         # submit даст 507 (disk_allows_upload вызывается), но нам нужно submit_report без guard
         # Проверяем publish напрямую — должен вернуть не 507 (а 404, т.к. отчёта нет)
@@ -918,18 +918,14 @@ class TestDiskGuard:
         assert r.status_code != 507
 
     def test_status_returns_uploads_enabled_true(
-        self, client, logged_in_user, tlib_db_path, tmp_dirs, monkeypatch
+        self, client, logged_in_user, tlib_db_path, tmp_dirs
     ):
-        monkeypatch.setattr(
-            upload_router_module,
-            "disk_allows_upload",
-            lambda path: (True, {"reason": None, "used_pct": 50, "free_gb": 100.0}),
-        )
         r = client.get("/api/upload/status")
         assert r.status_code == 200
         data = r.json()
         assert data["uploads_enabled"] is True
         assert data["reason"] is None
+        assert data["free_gb"] == 64.0
 
     def test_status_returns_uploads_enabled_false_when_disk_full(
         self, client, logged_in_user, tlib_db_path, tmp_dirs, monkeypatch
@@ -937,13 +933,13 @@ class TestDiskGuard:
         monkeypatch.setattr(
             upload_router_module,
             "disk_allows_upload",
-            lambda path: (False, {"reason": "disk_critical", "used_pct": 95, "free_gb": 0.5}),
+            lambda path: (False, {"reason": "disk_reserve", "used_pct": 95, "free_gb": 0.5}),
         )
         r = client.get("/api/upload/status")
         assert r.status_code == 200
         data = r.json()
         assert data["uploads_enabled"] is False
-        assert data["reason"] == "disk_critical"
+        assert data["reason"] == "disk_reserve"
 
     def test_status_anonymous_returns_401(self, client, tlib_db_path, tmp_dirs):
         r = client.get("/api/upload/status")
@@ -956,14 +952,15 @@ class TestDiskGuard:
         monkeypatch.setattr(
             upload_router_module,
             "disk_allows_upload",
-            lambda path: (False, {"reason": "disk_critical", "used_pct": 95, "free_gb": 0.5}),
+            lambda path: (False, {"reason": "disk_reserve", "used_pct": 95, "free_gb": 0.5}),
         )
         r = submit_report(client, shifr=800, dopshifr="ALT")
         assert r.status_code == 507
         assert mailbox.count_of("admin_alert") == 1
         call = mailbox.last_call_of("admin_alert")
         assert call[1] == "DISK_LOW"
-        assert call[2].get("reason") == "disk_critical"
+        assert call[2].get("reason") == "disk_reserve"
+        assert str(tmp_dirs["staging"]) in call[2]["disk_status"]
         assert call[2].get("source") == "upload:submit"
 
     def test_submit_edit_block_sends_disk_low_alert(
@@ -1001,7 +998,7 @@ class TestDiskGuard:
         monkeypatch.setattr(
             upload_router_module,
             "disk_allows_upload",
-            lambda path: (False, {"reason": "disk_critical", "used_pct": 95, "free_gb": 0.5}),
+            lambda path: (False, {"reason": "disk_reserve", "used_pct": 95, "free_gb": 0.5}),
         )
         r = client.get("/api/upload/status")
         assert r.status_code == 200

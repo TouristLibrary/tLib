@@ -32,7 +32,7 @@ function fmtSize(mb) {
 
 function fmtGb(gb) {
   if (gb == null) return '—';
-  return Math.round(gb) + ' ГБ';
+  return gb.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' ГБ';
 }
 
 function fmtUptime(sec) {
@@ -141,21 +141,25 @@ function renderDisks(d) {
   }
 
   return disks.map(disk => {
+    const hasUsage = disk.free_gb != null && disk.free_level !== null;
     const usedBarWidth = Math.min(disk.used_pct, 100);
-    const barColor = disk.used_pct >= 90 ? '#b91c1c'
-      : disk.used_pct >= 75 ? '#d97706' : '#2563eb';
+    const low = disk.free_level === 'critical';
+    const warn = disk.free_level === 'warning';
+    const barColor = low ? '#b91c1c' : warn ? '#d97706' : '#2563eb';
+    const pctClass = low ? 'pct-high' : warn ? 'pct-med' : '';
+    const threshold = low ? d.free_crit_gb : warn ? d.free_warn_gb : null;
 
     const dirsRows = (disk.dirs || []).map(dir => {
       let sizeStr = fmtSize(dir.size_mb);
       if (dir.cache_limit_mb) {
         const limitStr = fmtSize(dir.cache_limit_mb);
-        const overFree = dir.cache_limit_mb > disk.free_gb * 1024;
+        const overFree = hasUsage && dir.cache_limit_mb > disk.free_gb * 1024;
         const fraction = overFree
           ? `${sizeStr} / <strong style="color:#b91c1c">${limitStr}</strong>`
           : `${sizeStr} / ${limitStr}`;
         sizeStr = `<span title="Занято / Максимум">${fraction}</span>`;
       }
-      const pctStr  = Math.round(dir.pct) + '%';
+      const pctStr  = hasUsage ? Math.round(dir.pct) + '%' : '—';
       const dirPathEsc = escapeHtml(dir.path);
       const dirNameEsc = escapeHtml(dir.name);
       const pathCell = dir.path.length > 40
@@ -172,18 +176,20 @@ function renderDisks(d) {
     return `
       <div class="disk-block">
         <div class="disk-header">
-          <span class="disk-mount">${escapeHtml(disk.mountpoint)}</span>
+          <span class="disk-mount">${escapeHtml(disk.mountpoint)}${disk.is_upload ? ' · Приём отчётов' : ''}</span>
           <span class="disk-stats">
-            Всего: <strong>${fmtGb(disk.total_gb)}</strong>
+            ${hasUsage ? `Всего: <strong>${fmtGb(disk.total_gb)}</strong>
             &nbsp;·&nbsp; Занято: <strong>${fmtGb(disk.used_gb)}</strong>
-            <span class="disk-pct ${disk.used_pct >= 90 ? 'pct-high' : disk.used_pct >= 75 ? 'pct-med' : ''}">(${disk.used_pct}%)</span>
-            &nbsp;·&nbsp; Свободно: <strong>${fmtGb(disk.free_gb)}</strong>
+            <span class="disk-pct">(${disk.used_pct}%)</span>
+            &nbsp;·&nbsp; Свободно: <strong>≈ ${fmtGb(disk.free_gb)}</strong>
             <span class="disk-pct">(${disk.free_pct}%)</span>
+            ${threshold != null ? `<span class="disk-pct ${pctClass}">· меньше ${fmtGb(threshold)}</span>` : ''}
+            ` : 'Свободное место: нет данных'}
           </span>
         </div>
-        <div class="disk-bar-track">
+        ${hasUsage ? `<div class="disk-bar-track">
           <div class="disk-bar-fill" style="width:${usedBarWidth}%;background:${barColor}"></div>
-        </div>
+        </div>` : ''}
         <table>
           <thead><tr>
             <th>Директория</th><th>Путь</th><th style="text-align:right">Размер</th><th style="text-align:right">% диска</th>

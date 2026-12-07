@@ -475,13 +475,13 @@ UI: на страницах `login.html`, `admin.html`, `upload.html` кнопк
 
 ```json
 {"uploads_enabled": true, "reason": null, "free_gb": 45.3, "used_pct": 55}
-{"uploads_enabled": false, "reason": "disk_critical", "free_gb": 3.1, "used_pct": 91}
+{"uploads_enabled": false, "reason": "disk_reserve", "free_gb": 3.1, "used_pct": 91}
 ```
 
 | Поле | Описание |
 |------|----------|
 | `uploads_enabled` | `true` — загрузки разрешены; `false` — блокированы |
-| `reason` | `null`, `"disk_critical"` (≥ 90% занято) или `"disk_reserve"` (< 4 ГБ свободно) |
+| `reason` | `null` или `"disk_reserve"` (свободно меньше `DISK_FREE_CRIT_GB`, 4 ГБ) |
 | `free_gb` | Свободное место на томе `data.up/10_up/` в ГБ; `null` если метрики диска временно недоступны |
 | `used_pct` | Занятость тома в %; `null` если метрики диска временно недоступны |
 
@@ -766,6 +766,10 @@ JSON-данные для панели администратора. Требуе
 раньше запуска). `started_at` — время запуска в UTC (mtime триггера), для `none` — `null`.
 Файлы `reindex.err` на статус не влияют.
 
+`disks.free_warn_gb` и `disks.free_crit_gb` — пороги свободного места. Для каждого тома `free_level` определяется по байтам, до округления `free_gb` до десятых: `ok` при ≥ 10 ГБ, `warning` при 4 ≤ остаток < 10 ГБ, `critical` при < 4 ГБ. Если измерение недоступно, оба поля равны `null`. Админка берёт цвет и подпись порога из состояния, а не из округлённого остатка.
+
+`is_upload: true` помечает том каталога `data.up/10_up`: только на нём `critical` блокирует приём отчётов. Общий с `data.up` том показывается один раз. Если `10_up` смонтирован отдельно, размер его файлов относится к его тому, а не к родительскому.
+
 ### Ответ
 
 ```json
@@ -784,12 +788,16 @@ JSON-данные для панели администратора. Требуе
   },
   "reindex": {"status": "done", "started_at": "2026-03-19T11:00:00+00:00"},
   "disks": {
+    "free_warn_gb": 10,
+    "free_crit_gb": 4,
     "disks": [
       {
         "mountpoint": "/",
+        "is_upload": true,
         "total_gb": 98,
         "used_gb": 13,
         "free_gb": 80,
+        "free_level": "ok",
         "used_pct": 13,
         "dirs": [
           {"name": "data.db", "path": "/srv/tlib/data.db", "size_mb": 45, "pct": 0, "exists": true}

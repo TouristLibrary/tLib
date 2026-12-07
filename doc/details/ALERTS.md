@@ -57,7 +57,7 @@ daily_digest_task (фон) → parse_critical_log()
 | `event_type` | Человеческое описание |
 |---|---|
 | `DB_SWAP_FAILED` | Невалидный `data.db/tlib-new.db` или сбой замены |
-| `DISK_LOW` | Занятость диска > `DISK_CRIT_PERCENT` (90%) **или** свободно < резерва при блокировке аплоада |
+| `DISK_LOW` | Свободно меньше `DISK_FREE_CRIT_GB` (4 ГБ): почасовая проверка или блокировка загрузки |
 | `SERVER_ERROR_STORM` | Большое количество ошибок сервера подряд |
 | `SECURITY_STORM` | Более `SECURITY_STORM_THRESHOLD` security-событий за окно |
 | `FILE_WATCHER_CRASHED` | File Watcher перестал работать |
@@ -73,7 +73,7 @@ daily_digest_task (фон) → parse_critical_log()
 | `PATH_TRAVERSAL_ATTEMPT` | Попытка path traversal атаки |
 | `RATE_LIMIT_EXCEEDED` | Превышен rate limit |
 | `ARCHIVE_SIZE_EXCEEDED` | Запрошен слишком большой архив |
-| `DISK_WARN` | Занятость диска > `DISK_WARN_PERCENT` (75%) |
+| `DISK_WARN` | Свободно от 4 ГБ включительно до `DISK_FREE_WARN_GB` (10 ГБ не включительно) |
 | `STALE_QUEUE_FILES` | Файлы в 20_go старше суток |
 | `INVALID_REQUEST` | Некорректные запросы |
 | `ADMIN_IP_CHANGE` | Админ-сессия использовалась из другой подсети |
@@ -159,11 +159,11 @@ tLib дайджест 12.06.2026
 
 ## Ежечасная проверка диска
 
-Фоновая задача `daily_digest_task` раз в час вызывает `shutil.disk_usage()`. При занятости диска выше `DISK_CRIT_PERCENT` (90%) уходит URGENT-алерт `DISK_LOW`. Повторы гасятся троттлингом.
+Почасовая проверка и ежедневный дайджест следят за томами `data.up/10_up/` и `data/`. Если том общий, он проверяется один раз. Если на одном или обоих томах свободно меньше 4 ГБ, почасовая проверка отправляет одно срочное письмо `DISK_LOW` с указанием проблемных томов. Об остановке приёма письмо сообщает только для тома `data.up/10_up/`. При остатке от 4 ГБ включительно до 10 ГБ не включительно предупреждение попадает в дайджест без срочного письма. Ровно 10 ГБ — норма.
 
 ## Немедленный алерт при блокировке аплоада
 
-При блокировке загрузки пользователем (507, `disk_allows_upload` → False) роутер загрузки (`upload_router.py:_disk_full_response`) немедленно вызывает `send_admin_alert("DISK_LOW", ...)`. Алерт срабатывает по обоим условиям (`disk_critical` ≥ 90% или `disk_reserve` < 4 ГБ) и по тому `UPLOAD_STAGING_DIRECTORY`, который реально проверяется.
+При блокировке загрузки пользователем (507, `disk_allows_upload` → False) роутер загрузки (`upload_router.py:_disk_full_response`) немедленно вызывает `send_admin_alert("DISK_LOW", ...)`. Условие одно: свободно меньше `DISK_FREE_CRIT_GB`. Том — тот `UPLOAD_STAGING_DIRECTORY`, который реально проверяется.
 
 Бакет троттлинга общий с почасовой проверкой (`ALERT_THROTTLE_MINUTES = 30`): если почасовая уже отправила письмо, немедленный подавляется, и наоборот. `/api/upload/status` алерт не шлёт.
 
@@ -201,8 +201,8 @@ tLib дайджест 12.06.2026
 | `DIGEST_DEFAULT_SEND_TIME` | `"20:00"` | Дефолт времени отправки (МСК) |
 | `DIGEST_TIMEZONE_OFFSET_HOURS` | 3 | Смещение МСК от UTC |
 | `DIGEST_RETRY_INTERVAL_SECONDS` | 900 | Пауза между попытками дайджеста после сбоя SMTP |
-| `DISK_WARN_PERCENT` | 75 | Порог предупреждения о диске (дайджест) |
-| `DISK_CRIT_PERCENT` | 90 | Порог критического состояния диска (URGENT) |
+| `DISK_FREE_WARN_GB` | 10 | Упредительный порог, ГБ свободно (строка в дайджесте) |
+| `DISK_FREE_CRIT_GB` | 4 | Критический порог, ГБ свободно (URGENT и блок загрузок) |
 
 ---
 

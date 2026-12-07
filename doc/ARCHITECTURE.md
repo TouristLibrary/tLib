@@ -191,7 +191,7 @@ data.up/20_go/    30_processing/      data/           (корень)
 Пользователь ──POST /api/upload/submit──> data.up/10_up/ (json + файл) ──письмо──> Админы
                                                   │
                           Приём файла (upload_router → upload_io.stream_upload_to_temp):
-                              - диск-гард (507 при < 4 ГБ свободно или ≥ 90% занято)
+                              - диск-гард (507, когда свободно меньше 4 ГБ)
                               - чанковый стрим в _tmp_upload_* (max RAM ≈ 1 МБ)
                               - 413 при превышении MAX_ARCHIVE_SIZE в процессе стрима
                               - атомарный rename temp → <ID>.{zip|pdf}

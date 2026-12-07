@@ -71,7 +71,7 @@ def _json_response(result: dict) -> JSONResponse:
     return JSONResponse(result, status_code=status)
 
 
-def _disk_full_response(disk_info: dict, endpoint: str) -> JSONResponse:
+def _disk_full_response(disk_info: dict, endpoint: str, staging: Path) -> JSONResponse:
     """Лог + немедленный URGENT DISK_LOW-алерт (троттлинг 30 мин) + 507.
 
     Вызывается в ветках disk-guard submit/submit-edit.
@@ -84,6 +84,7 @@ def _disk_full_response(disk_info: dict, endpoint: str) -> JSONResponse:
     )
     send_admin_alert(
         "DISK_LOW",
+        disk_status=f"Том {staging}: приём отчётов остановлен.",
         disk_used_pct=disk_info.get("used_pct"),
         disk_free_gb=disk_info.get("free_gb"),
         reason=disk_info.get("reason"),
@@ -210,13 +211,14 @@ async def submit(
         return JSONResponse({"error": "ДопШифр: до 5 букв/цифр (кириллица или латиница)"}, status_code=400)
 
     # Disk guard: блокируем до начала стрима
-    allowed, disk_info = disk_allows_upload(staging_dir())
+    staging = staging_dir()
+    allowed, disk_info = disk_allows_upload(staging)
     if not allowed:
-        return _disk_full_response(disk_info, "submit")
+        return _disk_full_response(disk_info, "submit", staging)
 
     try:
         file_path, file_size = await stream_upload_to_temp(
-            file, staging_dir(), MAX_ARCHIVE_SIZE
+            file, staging, MAX_ARCHIVE_SIZE
         )
     except UploadTooLargeError:
         size_gb = MAX_ARCHIVE_SIZE / (1024 ** 3)
@@ -496,9 +498,10 @@ async def submit_edit(
         return JSONResponse({"error": "Шифр-ДопШифр уже занят", "code_taken": True}, status_code=409)
 
     # Disk guard: блокируем до начала стрима (только для пользовательского пути)
-    allowed, disk_info = disk_allows_upload(staging_dir())
+    staging = staging_dir()
+    allowed, disk_info = disk_allows_upload(staging)
     if not allowed:
-        return _disk_full_response(disk_info, "submit-edit")
+        return _disk_full_response(disk_info, "submit-edit", staging)
 
     file_path: Optional[Path] = None
     file_size: int = 0
@@ -510,7 +513,7 @@ async def submit_edit(
             return JSONResponse({"error": "Допустимые форматы файла: zip, pdf"}, status_code=400)
         try:
             file_path, file_size = await stream_upload_to_temp(
-                file, staging_dir(), MAX_ARCHIVE_SIZE
+                file, staging, MAX_ARCHIVE_SIZE
             )
         except UploadTooLargeError:
             size_gb = MAX_ARCHIVE_SIZE / (1024 ** 3)

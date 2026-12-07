@@ -17,6 +17,8 @@ from config import (
     DATABASE_PATH,
     DATABASE_TABLE_NAME,
     DATA_DIRECTORY,
+    DISK_FREE_CRIT_GB,
+    DISK_FREE_WARN_GB,
     LOG_DIRECTORY,
     LOG_FILE_CRITICAL,
     MAX_CACHE_SIZE,
@@ -32,8 +34,10 @@ from config import (
     UPLOAD_GO_DIRECTORY,
     UPLOAD_PAUSE_DIRECTORY,
     UPLOAD_PROCESSING_DIRECTORY,
+    UPLOAD_STAGING_DIRECTORY,
 )
 from services.database import open_tlib_db
+from services.upload.upload_io import disk_free_level
 from logging_config import app_logger, parse_logfmt_fields
 
 
@@ -41,19 +45,26 @@ from logging_config import app_logger, parse_logfmt_fields
 # Вспомогательные функции
 # ---------------------------------------------------------------------------
 
-def _dir_size_bytes(path: Path) -> int:
-    """Рекурсивно считает суммарный размер файлов в директории."""
+def _dir_size_bytes(path: Path, exclude: Path | None = None) -> int:
+    """Не относит файлы отдельно смонтированного 10_up к размеру родительского тома."""
     total = 0
-    try:
-        for p in path.rglob("*"):
-            if p.is_file():
-                try:
-                    total += p.stat().st_size
-                except OSError:
-                    pass
-    except Exception:
-        pass
+    for root, dirs, files in os.walk(path):
+        root = Path(root)
+        if exclude is not None and root == exclude.parent and exclude.name in dirs:
+            dirs.remove(exclude.name)
+        for name in files:
+            try:
+                total += (root / name).stat().st_size
+            except OSError:
+                pass
     return total
+
+
+def _device_id(path: Path) -> int | None:
+    try:
+        return path.stat().st_dev
+    except OSError:
+        return None
 
 
 def _find_mountpoint(path: Path) -> str:
@@ -181,38 +192,22 @@ def collect_disks() -> dict:
         ("data",       DATA_DIRECTORY),
     ]
 
-    # Для каждой директории получаем device id и абсолютный путь
-    dir_infos = []
+    by_dev = defaultdict(list)
     for label, raw_path in monitored:
         p = Path(raw_path)
-        abs_path = str(p.resolve())
-        try:
-            dev_id = os.stat(abs_path if p.exists() else str(p)).st_dev
-        except Exception:
-            # Директория не существует — попробуем родителя
-            try:
-                dev_id = os.stat(str(p.parent)).st_dev
-            except Exception:
-                dev_id = -1
-        dir_infos.append({
-            "label": label,
-            "raw_path": raw_path,
-            "abs_path": abs_path,
-            "dev_id": dev_id,
-            "exists": p.exists(),
-        })
+        dev_id = _device_id(p)
+        by_dev[dev_id if dev_id is not None else _device_id(p.parent)].append((label, p))
 
-    # Группируем по device id
-    by_dev: dict[int, list] = defaultdict(list)
-    for info in dir_infos:
-        by_dev[info["dev_id"]].append(info)
+    staging = Path(UPLOAD_STAGING_DIRECTORY)
+    upload_dev = _device_id(staging)
+    if upload_dev is not None and ("data.up", Path(UPLOAD_DIRECTORY)) not in by_dev[upload_dev]:
+        by_dev[upload_dev].append((staging.name, staging))
 
     disks = []
     for dev_id, dirs in by_dev.items():
-        # Берём первую существующую директорию для disk_usage и mountpoint
-        sample_path = next((d["abs_path"] for d in dirs if Path(d["abs_path"]).exists()), None)
-        if sample_path is None:
-            sample_path = dirs[0]["abs_path"]
+        is_upload = upload_dev is not None and dev_id == upload_dev
+        # На томе приёма измеряем тот же путь, который проверяет загрузчик.
+        sample_path = staging if is_upload else next((p for _, p in dirs if p.exists()), dirs[0][1])
 
         try:
             usage = shutil.disk_usage(sample_path)
@@ -226,39 +221,43 @@ def collect_disks() -> dict:
             used_pct = 0
             free_pct = 0
 
-        mountpoint = _find_mountpoint(Path(sample_path))
+        mountpoint = _find_mountpoint(sample_path)
 
         # Размер каждой директории
         dir_rows = []
-        for d in dirs:
-            p = Path(d["raw_path"])
-            if not p.exists():
-                size_bytes = 0
-            else:
-                size_bytes = _dir_size_bytes(p)
+        for label, p in dirs:
+            exists = p.exists()
+            exclude = staging if label == "data.up" and upload_dev is not None and not is_upload else None
+            size_bytes = _dir_size_bytes(p, exclude) if exists else 0
 
             pct = round(size_bytes / total_bytes * 100) if total_bytes else 0
             dir_rows.append({
-                "name": d["label"],
-                "path": d["abs_path"],
+                "name": label,
+                "path": str(p.resolve()),
                 "size_mb": round(size_bytes / (1024 * 1024)),
                 "size_bytes": size_bytes,
                 "pct": pct,
-                "exists": d["exists"],
-                "cache_limit_mb": round(MAX_CACHE_SIZE / (1024 * 1024)) if d["label"] == "data.cache" else None,
+                "exists": exists,
+                "cache_limit_mb": round(MAX_CACHE_SIZE / (1024 * 1024)) if label == "data.cache" else None,
             })
 
         disks.append({
             "mountpoint": mountpoint,
+            "is_upload": is_upload,
             "total_gb": round(total_bytes / (1024 ** 3)),
             "used_gb": round(used_bytes / (1024 ** 3)),
-            "free_gb": round(free_bytes / (1024 ** 3)),
+            "free_gb": round(free_bytes / (1024 ** 3), 1) if total_bytes else None,
+            "free_level": disk_free_level(free_bytes) if total_bytes else None,
             "used_pct": used_pct,
             "free_pct": free_pct,
             "dirs": dir_rows,
         })
 
-    return {"disks": disks}
+    return {
+        "disks": disks,
+        "free_warn_gb": DISK_FREE_WARN_GB,
+        "free_crit_gb": DISK_FREE_CRIT_GB,
+    }
 
 
 def collect_growth() -> dict:

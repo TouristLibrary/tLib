@@ -5,7 +5,7 @@
 #           Три секции: ТРЕБУЕТ ВНИМАНИЯ / СОБЫТИЯ / СТАТИСТИКА.
 #           Отправляется раз в сутки в настраиваемое время (МСК).
 #           При сбое SMTP повтор до полуночи с паузой, маркер дня — только после успеха.
-#           Ежечасно проверяет диск и шлёт URGENT-алерт при критической занятости.
+#           Ежечасно проверяет диск и шлёт URGENT-алерт, когда свободно меньше критического порога.
 
 import asyncio
 import logging
@@ -19,10 +19,10 @@ from pathlib import Path
 from config import (
     SMTP_SERVER, SMTP_PORT, SMTP_SENDER, SMTP_PASSWORD,
     LOG_DIRECTORY, LOG_FILE_CRITICAL,
-    UPLOAD_ERROR_DIRECTORY, UPLOAD_GO_DIRECTORY,
+    UPLOAD_ERROR_DIRECTORY, UPLOAD_GO_DIRECTORY, UPLOAD_STAGING_DIRECTORY,
     DATA_DIRECTORY,
     ALERT_DESCRIPTIONS, ALERT_LEVELS, MAIL_SUBJECT_PREFIX,
-    DISK_WARN_PERCENT, DISK_CRIT_PERCENT,
+    DISK_FREE_WARN_GB, DISK_FREE_CRIT_GB,
     DIGEST_DEFAULT_SEND_TIME, DIGEST_TIMEZONE_OFFSET_HOURS,
     DIGEST_CHECK_INTERVAL_SECONDS, DIGEST_RETRY_INTERVAL_SECONDS,
     DISK_CHECK_INTERVAL_SECONDS, DIGEST_MARKER_FILE,
@@ -31,7 +31,7 @@ from logging_config import app_logger, parse_logfmt_fields
 from services.admin.status_service import collect_pcloud_sync
 from services.alerts.alerter import send_admin_alert
 from services.alerts.recipients import collect_admin_emails
-from services.upload.upload_io import get_disk_usage
+from services.upload.upload_io import disk_free_level, get_disk_usage
 
 _log = logging.getLogger("tlibwebapp.alerts")
 
@@ -108,6 +108,29 @@ def _pcloud_sync_lines() -> tuple[str | None, str]:
     return None, text
 
 
+def _disk_warnings():
+    """По одной записи на том; на общем томе важнее сообщить о состоянии приёма."""
+    seen = set()
+    for path in (UPLOAD_STAGING_DIRECTORY, DATA_DIRECTORY):
+        try:
+            device = Path(path).stat().st_dev
+            if device in seen:
+                continue
+            usage = get_disk_usage(path)
+        except OSError as exc:
+            _log.error(f"[digest] Не удалось проверить диск {path}: {exc}")
+            continue
+        seen.add(device)
+        level = disk_free_level(usage["free_bytes"])
+        if level == "ok":
+            continue
+        threshold = DISK_FREE_CRIT_GB if level == "critical" else DISK_FREE_WARN_GB
+        message = f"Том {path}: свободно меньше {threshold} ГБ (≈ {usage['free_gb']:.1f} ГБ)."
+        if path == UPLOAD_STAGING_DIRECTORY and level == "critical":
+            message += " Приём отчётов остановлен."
+        yield level, message
+
+
 def _collect_attention_items(log_records: list[dict]) -> list[str]:
     """Формирует строки секции ТРЕБУЕТ ВНИМАНИЯ из записей лога и состояния папок."""
     items: list[str] = []
@@ -173,18 +196,7 @@ def _collect_attention_items(log_records: list[dict]) -> list[str]:
                 "возможно File Watcher завис или стоит на паузе."
             )
 
-    # Диск > DISK_WARN_PERCENT
-    try:
-        usage = get_disk_usage(DATA_DIRECTORY)
-        pct = usage["used_pct"]
-        if pct >= DISK_WARN_PERCENT:
-            free_gb = usage["free_gb"]
-            items.append(
-                f"- Диск заполнен на {pct}% (свободно {free_gb:.1f} ГБ). "
-                "Планируйте освобождение места."
-            )
-    except Exception:
-        pass
+    items.extend(f"- {message}" for _, message in _disk_warnings())
 
     attention, _ = _pcloud_sync_lines()
     if attention:
@@ -253,7 +265,7 @@ def _collect_stats_items(stats_collector=None) -> list[str]:
         pct = usage["used_pct"]
         total_gb = usage["total_gb"]
         free_gb = usage["free_gb"]
-        items.append(f"- Диск: занято {pct}% от {total_gb:.0f} ГБ, свободно {free_gb:.1f} ГБ.")
+        items.append(f"- Том {DATA_DIRECTORY}: занято {pct}% от {total_gb:.0f} ГБ, свободно {free_gb:.1f} ГБ.")
     except Exception:
         pass
 
@@ -429,19 +441,11 @@ def _mark_sent() -> None:
 
 
 def _check_disk_and_alert() -> None:
-    """Проверяет занятость диска и шлёт URGENT-алерт если выше критического порога."""
-    try:
-        usage = get_disk_usage(DATA_DIRECTORY)
-        pct = usage["used_pct"]
-        if pct >= DISK_CRIT_PERCENT:
-            free_gb = usage["free_gb"]
-            send_admin_alert(
-                "DISK_LOW",
-                disk_used_pct=pct,
-                disk_free_gb=round(free_gb, 1),
-            )
-    except Exception as e:
-        _log.error(f"[digest] Ошибка проверки диска: {e}")
+    """Шлёт URGENT-алерт, когда свободно меньше критического порога."""
+    critical = [message for level, message in _disk_warnings() if level == "critical"]
+    if critical:
+        # У DISK_LOW один бакет троттлинга: второе письмо скрыло бы второй проблемный том.
+        send_admin_alert("DISK_LOW", disk_status=" ".join(critical))
 
 
 async def daily_digest_task(app) -> None:

@@ -5,17 +5,16 @@
 #           с ранним обрывом при превышении лимита размера.
 #           get_disk_usage() — единый helper расчёта метрик диска;
 #           переиспользуется в services/alerts/digest.py.
-#           disk_allows_upload() — проверка двух условий (% занятости + абсолютный резерв)
-#           перед тем, как начать принимать файл от пользователя.
+#           disk_allows_upload() — приём файла блокируется, когда свободно меньше
+#           DISK_FREE_CRIT_GB. Процент заполнения диска на решение не влияет.
 
 import shutil
 import tempfile
 from pathlib import Path
 
 from config import (
-    DISK_CRIT_PERCENT,
-    MAX_ARCHIVE_SIZE,
-    UPLOAD_DISK_RESERVE_MULTIPLIER,
+    DISK_FREE_CRIT_GB,
+    DISK_FREE_WARN_GB,
     UPLOAD_READ_CHUNK_SIZE,
 )
 from logging_config import app_logger
@@ -114,12 +113,20 @@ def get_disk_usage(path: Path | str) -> dict:
     }
 
 
+def disk_free_level(free_bytes: int) -> str:
+    """Единые границы для загрузки, писем и админки. Округление — только для вывода."""
+    if free_bytes < DISK_FREE_CRIT_GB * 1024**3:
+        return "critical"
+    if free_bytes < DISK_FREE_WARN_GB * 1024**3:
+        return "warning"
+    return "ok"
+
+
 def disk_allows_upload(path: Path | str) -> tuple[bool, dict]:
     """Проверяет, достаточно ли места для приёма файла перед стримингом.
 
-    Блокирует загрузку если выполняется хотя бы одно условие:
-    - занятость диска >= DISK_CRIT_PERCENT (90%), или
-    - свободно < MAX_ARCHIVE_SIZE * UPLOAD_DISK_RESERVE_MULTIPLIER (4 ГБ по умолчанию).
+    Блокирует загрузку, когда свободно меньше DISK_FREE_CRIT_GB.
+    Процент заполнения не смотрит: на большом томе 90% ещё оставляет десятки гигабайт.
 
     При ошибке чтения диска — fail-open (True): не блокировать ложно.
 
@@ -136,17 +143,12 @@ def disk_allows_upload(path: Path | str) -> tuple[bool, dict]:
         app_logger.error(f"[upload_io] Ошибка проверки диска {path}: {e}")
         return True, {"reason": None, "used_pct": None, "free_gb": None}
 
-    reserve_bytes = MAX_ARCHIVE_SIZE * UPLOAD_DISK_RESERVE_MULTIPLIER
     info: dict = {
         "used_pct": usage["used_pct"],
         "free_gb": usage["free_gb"],
     }
 
-    if usage["used_pct"] >= DISK_CRIT_PERCENT:
-        info["reason"] = "disk_critical"
-        return False, info
-
-    if usage["free_bytes"] < reserve_bytes:
+    if disk_free_level(usage["free_bytes"]) == "critical":
         info["reason"] = "disk_reserve"
         return False, info
 
