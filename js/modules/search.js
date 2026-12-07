@@ -68,8 +68,11 @@ class SearchEngine {
                 offset: 0
             });
             
+            // ?auto=1 пишется здесь, а не берётся из api.config.js: иначе новый search.js
+            // со старым конфигом запрашивает /api/searchundefined и отчёт по ссылке не открывается.
+            // Ключ SEARCH_AUTO_QUERY в конфиге остаётся для уже загруженного старого search.js.
             const searchUrl = auto
-                ? CONSTANTS.API.SEARCH + CONSTANTS.API.SEARCH_AUTO_QUERY
+                ? CONSTANTS.API.SEARCH + '?auto=1'
                 : CONSTANTS.API.SEARCH;
             const result = await fetchApiJson(searchUrl, {
                 method: 'POST',

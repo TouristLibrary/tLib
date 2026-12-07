@@ -7,15 +7,16 @@
 //           scroll намеренно не учитывается: его эмулируют скраперы для lazy-load.
 //           Программный element.click() жестом не считается: он не порождает pointerdown.
 
-import { API } from '../config/api.config.js';
-
 const GESTURE_EVENTS = ['pointerdown', 'pointermove', 'wheel', 'touchstart', 'keydown'];
+// Адрес маячка не берётся из api.config.js: новый модуль со старым конфигом слал бы POST /undefined.
+// Ключ GESTURE в конфиге остаётся для уже загруженного старого userGesture.js.
+const GESTURE_PATH = '/api/gesture';
 
 let happened = false;
 
 function sendGestureBeacon() {
     if (typeof navigator.sendBeacon === 'function') {
-        navigator.sendBeacon(API.GESTURE);
+        navigator.sendBeacon(GESTURE_PATH);
     }
 }
 
