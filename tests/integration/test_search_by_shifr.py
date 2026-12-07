@@ -3,6 +3,7 @@
 #           соответствует ровно один отчёт, возвращается он: остальные поля могли остаться от
 #           прошлого поиска. Шифр с двумя отчётами (4825 и 4825-TLIB) выдачу не подменяет.
 #           Приложение собирается здесь, без общего conftest: тот заточен под auth и upload.
+#           Шифр из одних нулей не фильтр: выдача совпадает с пустым полем, категория «0» остаётся.
 
 from __future__ import annotations
 
@@ -21,6 +22,8 @@ REPORTS = [
     {"Шифр": 4825, "ДопШифр": "", "Маршрут": "Эльбрус", "Тип": "горный", "Год": 2010},
     {"Шифр": 4825, "ДопШифр": "TLIB", "Маршрут": "Хибины", "Тип": "пеший", "Год": 2015},
     {"Шифр": 7000, "ДопШифр": "", "Маршрут": "Катунь", "Тип": "водный", "Год": 2020},
+    {"Шифр": 12, "ДопШифр": "", "Маршрут": "Терскей", "Район": "Терскей", "КатегорияС": "0", "Тип": "лыжный", "Год": 1986},
+    {"Шифр": 13, "ДопШифр": "", "Маршрут": "Терскей", "Район": "Терскей", "КатегорияС": "1", "Тип": "лыжный", "Год": 1987},
 ]
 
 
@@ -94,6 +97,33 @@ def test_dopshifr_alone_is_not_shifr(search_client: TestClient):
 def test_unknown_shifr_stays_empty(search_client: TestClient):
     body = _search(search_client, {"Шифр": "99999", "Тип": "горный"})
     assert body["data"] == []
+
+
+def test_zero_shifr_matches_empty_field(search_client: TestClient):
+    empty = _codes(_search(search_client, {}))
+    assert _codes(_search(search_client, {"Шифр": "0"})) == empty
+    assert _codes(_search(search_client, {"Шифр": "00"})) == empty
+
+
+def test_zero_shifr_keeps_region_and_category_zero(search_client: TestClient, caplog):
+    caplog.set_level(logging.INFO)
+    search_client.app.state.kategoria_unified_list = ["", "0", "1"]
+    region = {"Район": "Терскей"}
+    category = {**region, "КатегорияС": "0", "КатегорияПо": "0"}
+
+    assert _codes(_search(search_client, {**region, "Шифр": "0"})) == _codes(_search(search_client, region))
+    assert _codes(_search(search_client, {**category, "Шифр": "0"})) == _codes(_search(search_client, category))
+    assert _codes(_search(search_client, category)) == ["12-"]
+
+    body = _search(search_client, {"Шифр": "0", "Автор": "НиктоТакогоНет"})
+    assert body["data"] == []
+    filled = [getattr(record, "extra_data", {}).get("filled", "") for record in caplog.records]
+    assert any("Автор=НиктоТакогоНет" in item for item in filled)
+    assert all("Шифр" not in item for item in filled)
+
+
+def test_leading_zeros_remain_shifr(search_client: TestClient):
+    assert _codes(_search(search_client, {"Шифр": "00012"})) == ["12-"]
 
 
 def test_matching_search_unchanged(search_client: TestClient, caplog):

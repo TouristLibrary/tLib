@@ -52,6 +52,8 @@ export class ResultsRenderer {
         for (const field of Object.keys(labels)) {
             const value = String(formData.get(field) ?? '').trim();
             if (!value) continue;
+            // Ноль в шифре сервер не применяет: в подсказке пустой выдачи его тоже нет
+            if (field === 'Шифр' && /^0+$/.test(value)) continue;
 
             if (field === 'ДопШифр' && value === noDop) {
                 parts.push(CONSTANTS.MESSAGES.DOP_SHIFR_NONE_LABEL);

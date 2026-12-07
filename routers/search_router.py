@@ -9,6 +9,8 @@
 #           Без параметров пагинации работает в обратно совместимом режиме (возвращает все результаты).
 #           Пустой поиск с шифром повторяется только по шифру: если отчёт ровно один, возвращается он,
 #           а остальные поля формы не учитываются (их могли оставить от прошлого поиска).
+#           Шифр из одних нулей — незаполненное поле: спиннер number и ссылка ?Шифр=0 не должны
+#           обнулять остальные фильтры. 00012 остаётся шифром.
 #           Ограничение тяжёлых запросов: запросы без селективных фильтров проверяются через COUNT, при превышении порога
 #           ставятся в очередь через HeavyQueryLimiter для ограничения параллельного выполнения.
 #           Использует параметризованные запросы для защиты от SQL Injection, логирует каждый этап обработки запроса.
@@ -42,6 +44,21 @@ from logging_config import app_logger, log_with_data
 
 # Создаем роутер
 router = APIRouter(prefix="/api", tags=["search"])
+
+
+def _without_zero_shifr(form: dict) -> dict:
+    """Убирает Шифр, если после обрезки пробелов в нём только нули.
+
+    Одна и та же форма дальше идёт в SQL, оценку тяжести, запасной поиск и лог.
+    Категория «0» и шифр с значащими цифрами (00012) не затрагиваются.
+    """
+    raw = form.get("Шифр")
+    if raw is None:
+        return form
+    text = raw.strip() if isinstance(raw, str) else str(raw).strip()
+    if not text or set(text) - set("0"):
+        return form
+    return {key: value for key, value in form.items() if key != "Шифр"}
 
 
 def _annotate_hidden(results: list, app_state) -> None:
@@ -105,7 +122,7 @@ async def search_database(request: Request):
         form_data = await request.form()
         # Приём тела запроса: при медленной сети клиента здесь уходят секунды, а SQL — миллисекунды
         form_ms = round((time.time() - start_time) * 1000, 2)
-        form_dict = dict(form_data)
+        form_dict = _without_zero_shifr(dict(form_data))
 
         log_with_data(logging.INFO, "Поиск",
                      endpoint="/api/search",
@@ -128,18 +145,18 @@ async def search_database(request: Request):
 
         # Строим SQL запрос (pure Python, на event loop)
         query, params = build_search_query(
-            form_data,
+            form_dict,
             kategoria_list=kategoria_list
         )
 
         # Парсим пагинацию до thread-вызовов (pure Python, на event loop)
         limit: int | None = None
         offset: int = 0
-        limit_raw = form_data.get('limit')
+        limit_raw = form_dict.get('limit')
         if limit_raw:
             try:
                 limit = int(limit_raw)
-                offset = int(form_data.get('offset') or 0)
+                offset = int(form_dict.get('offset') or 0)
             except ValueError:
                 limit = None
                 offset = 0
@@ -179,12 +196,12 @@ async def search_database(request: Request):
             # отчёта, найденного по шифру (by_shifr): поиск по всей форме тогда тоже был пуст
             log_fields = {}
             if offset == 0 and not results:
-                log_fields["filled"] = describe_search_form(form_data)
+                log_fields["filled"] = describe_search_form(form_dict)
 
                 # Шифр, по которому есть ровно один отчёт, важнее остальных полей: показываем
                 # этот отчёт. Полная выдача — часть выдачи по шифру, поэтому проверять нужно,
                 # только когда она пуста
-                shifr_query = build_shifr_query(form_data)
+                shifr_query = build_shifr_query(form_dict)
                 if shifr_query:
                     (shifr_results, _), wait, sql = await _run_timed(
                         execute_search,
