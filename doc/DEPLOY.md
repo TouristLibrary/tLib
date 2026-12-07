@@ -435,6 +435,11 @@ setsid nohup ~/.local/bin/rclone sync /opt/TlibWebApp/data 'pcloud:<папка>'
 не смонтирован, прогон не запускается. systemd не разворачивает симлинки, поэтому если
 `data/` — симлинк на отдельный диск (см. «Отдельные диски для данных» выше), укажите путь
 назначения из `readlink -f /opt/TlibWebApp/data` (например, `/mnt/slow/data`).
+`ExecStartPre` проверяет, что pCloud отдаёт список каталога. Без проверки сбой API обходится
+дорого: при ошибке этого запроса rclone (проверено на 1.75.1) считает все файлы новыми и
+заливает весь `data/` заново. При неудачной проверке `rclone sync` не запускается, следующая
+попытка — по таймеру; текст ошибки — в `journalctl -u tlib-pcloud-sync.service`. Если каталог
+в облаке удалён целиком, проверка падает до ручного прогона из шага 3.
 `ExecStartPost` выполняется только при успешном `rclone sync` и обновляет метку для админки:
 
 ```bash
@@ -450,6 +455,7 @@ Type=oneshot
 User=tlib-admin
 Nice=10
 IOSchedulingClass=idle
+ExecStartPre=/home/tlib-admin/.local/bin/rclone lsf --dirs-only "pcloud:<папка>" --config /home/tlib-admin/.config/rclone/rclone.conf
 ExecStart=/home/tlib-admin/.local/bin/rclone sync /opt/TlibWebApp/data "pcloud:<папка>" --config /home/tlib-admin/.config/rclone/rclone.conf --max-delete 100 -v --log-file /home/tlib-admin/rclone-data.log
 ExecStartPost=/usr/bin/touch /opt/TlibWebApp/logs/pcloud_sync.ok
 EOF
