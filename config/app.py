@@ -50,6 +50,10 @@ FAVICON_PATH: str = "assets/favicon.ico"
 # URL путь к favicon для исключения из rate limiting
 FAVICON_URL_PATH: str = "/favicon.ico"
 
+# Выдача PDF браузеру. В rate limit это статика, а не API: Range-запросы
+# одного документа не должны занимать минутную квоту API.
+PDF_API_URL_PATH: str = "/api/pdf"
+
 # Иконка для iPhone и пути в корне, по которым Safari ищет её сам, не глядя на
 # <link rel="apple-touch-icon"> в страницах: без маршрута оба пути отдавали 404
 APPLE_TOUCH_ICON_PATH: str = "assets/apple-touch-icon.png"

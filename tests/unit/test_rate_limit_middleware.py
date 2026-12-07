@@ -1,7 +1,9 @@
 # Unit tests for middlewares/rate_limit.py
 # Описание: Проверяет, что PNG-страницы PDF-вьюера (/cache/) — лёгкая статика: не расходуют
 #           API-лимит, из которого живёт heartbeat /api/png/.../pages, и не занимают слоты
-#           concurrent-лимита. RateLimitMiddleware оборачивает тривиальное ASGI-приложение,
+#           concurrent-лимита. GET /api/pdf/ — такая же лёгкая статика: просмотрщик браузера
+#           тянет PDF пачкой Range-запросов и отклонённые 429 куски не повторяет.
+#           RateLimitMiddleware оборачивает тривиальное ASGI-приложение,
 #           которое в момент запроса снимает active_connections — так виден счётчик «в полёте».
 
 from __future__ import annotations
@@ -59,6 +61,30 @@ class TestCacheIsLightStatic:
         client = TestClient(mw)
 
         client.get("/cache/09582/09582-png/09582_0001.png")
+        # Контроль: тяжёлая статика в полёте занимает слот — значит, замер рабочий
+        client.get("/data/09582.zip")
+
+        assert seen == [0, 1]
+        assert mw.active_connections.get(CLIENT_IP, 0) == 0
+
+
+class TestPdfIsLightStatic:
+    def test_pdf_not_limited_by_api_limit(self):
+        mw, _ = _build()
+        client = TestClient(mw)
+
+        statuses = [client.get("/api/pdf/08452.pdf").status_code
+                    for _ in range(API_LIMIT + 3)]
+
+        assert statuses == [200] * (API_LIMIT + 3)
+        assert CLIENT_IP not in mw.requests
+        assert mw.static_requests[CLIENT_IP][1] == API_LIMIT + 3
+
+    def test_pdf_does_not_hold_concurrent_slot(self):
+        mw, seen = _build()
+        client = TestClient(mw)
+
+        client.get("/api/pdf/08452.pdf")
         # Контроль: тяжёлая статика в полёте занимает слот — значит, замер рабочий
         client.get("/data/09582.zip")
 

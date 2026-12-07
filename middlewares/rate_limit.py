@@ -5,7 +5,8 @@
 #           1) Лимит одновременных соединений (MAX_CONCURRENT_STATIC_CONNECTIONS) - только для тяжелых файлов (PDF, архивы)
 #           2) Жёсткий лимит запросов в минуту (RATE_LIMIT_STATIC_HARD_THRESHOLD) - для всех статических файлов
 #           Легкие файлы (JS/CSS, PNG-страницы /cache/) исключены из concurrent limit для поддержки параллельной
-#           загрузки ES модулей и страниц PDF-вьюера.
+#           загрузки ES модулей и страниц PDF-вьюера. GET /api/pdf/ — тоже лёгкая статика:
+#           Range-запросы документа не входят в минутную квоту API и не ограничены по параллельности.
 #           Это защищает от массовых скачиваний и злоупотребления трафиком, не мешая легитимным PDF Range-запросам.
 #           Автоматически очищает устаревшие записи для экономии памяти. Использует настройки из config.py.
 
@@ -25,6 +26,7 @@ from config import (
     MAX_CONCURRENT_STATIC_CONNECTIONS,
     LOCAL_ARCHIVE_PATH,
     CACHE_URL_PATH,
+    PDF_API_URL_PATH,
     STATIC_DIRS,
     FAVICON_URL_PATH,
     RETRY_AFTER_CONCURRENT_SECONDS,
@@ -39,8 +41,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     
     Для API endpoints: блокирует при превышении RATE_LIMIT_REQUESTS_PER_MINUTE.
     Для статических файлов применяет разделение на категории:
-        - Легкие (JS/CSS, PNG-страницы /cache/): только hard limit (5000 запросов/мин)
-        - Тяжелые (PDF, архивы): hard limit + concurrent limit (10 одновременных соединений)
+        - Легкие (JS/CSS, PNG-страницы /cache/, просмотр PDF /api/pdf/): только hard limit (5000 запросов/мин)
+        - Тяжелые (/data/, /assets/, /data.db/): hard limit + concurrent limit (MAX_CONCURRENT_STATIC_CONNECTIONS)
     Это позволяет ES модулям и страницам PDF-вьюера загружаться параллельно при сохранении защиты от DDoS.
     """
     
@@ -80,13 +82,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # Генерируется динамически из STATIC_DIRS в config.py.
         # /cache/ — PNG-страницы PDF-вьюера: в API-корзине их загрузка при пролистывании
         # отнимала бы лимит у heartbeat /pages, и конвертация вставала бы на паузу
+        # /api/pdf/ — просмотр PDF: Range-запросы одного документа исчерпывали API-лимит
         self.excluded_paths = (
-            [f'{LOCAL_ARCHIVE_PATH}/', f'{CACHE_URL_PATH}/'] +
+            [f'{LOCAL_ARCHIVE_PATH}/', f'{CACHE_URL_PATH}/', f'{PDF_API_URL_PATH}/'] +
             [f'/{d}/' for d in STATIC_DIRS] +
             [FAVICON_URL_PATH]
         )
         
-        # Пути без ограничения concurrent (JS/CSS, PNG-страницы /cache/ — небольшие, грузятся пачками)
+        # Пути без ограничения concurrent (JS/CSS, PNG-страницы /cache/, Range-запросы /api/pdf/ — грузятся пачками)
         # Для них применяется только hard limit, без concurrent limit
         self.light_static_paths = RATE_LIMIT_LIGHT_STATIC_PATHS
         
